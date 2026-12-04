@@ -1,3 +1,4 @@
+#include "appfs.h"
 #include "badgelink_protocol_server.h"
 #include "driver/gpio.h"
 #include "driver/spi_common.h"
@@ -123,6 +124,11 @@ void app_main(void) {
     res = infrared_protocol_initialize();
     if (res != ESP_OK) {
         ESP_LOGE(TAG, "Failed to initialize infrared protocol: %s", esp_err_to_name(res));
+    }
+
+    res = appfsInit(APPFS_PART_TYPE, APPFS_PART_SUBTYPE);
+    if (res != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to initialize AppFS: %s", esp_err_to_name(res));
     }
 
     res = badgelink_protocol_initialize();
