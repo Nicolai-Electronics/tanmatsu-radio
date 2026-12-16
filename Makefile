@@ -1,9 +1,15 @@
 RADIOPORT ?= $(or $(PORT),/dev/ttyACM0)
 
-IDF_PATH ?= $(shell cat .IDF_PATH 2>/dev/null || echo `pwd`/esp-idf)
-IDF_TOOLS_PATH ?= $(shell cat .IDF_TOOLS_PATH 2>/dev/null || echo `pwd`/esp-idf-tools)
-IDF_BRANCH ?= v5.5.3
-#IDF_COMMIT ?=
+IDF_VERSION ?= v6.1.1
+IDF_BRANCH ?= $(IDF_VERSION)
+
+# ESP-IDF location, in order: .IDF_PATH file, ./esp-idf (from 'make prepare'),
+# then an EIM installation in ~/.espressif/$(IDF_VERSION) ('make eim-sdk').
+IDF_PATH ?= $(shell if [ -f .IDF_PATH ]; then cat .IDF_PATH; elif [ -d "`pwd`/esp-idf" ]; then echo "`pwd`/esp-idf"; else echo '$(HOME)/.espressif/$(IDF_VERSION)/esp-idf'; fi)
+IDF_TOOLS_PATH ?= $(shell if [ -f .IDF_TOOLS_PATH ]; then cat .IDF_TOOLS_PATH; elif [ -d "`pwd`/esp-idf-tools" ]; then echo "`pwd`/esp-idf-tools"; else echo '$(HOME)/.espressif/tools'; fi)
+IDF_SOURCE ?= $(shell if [ -f .IDF_PATH ] || [ -d "`pwd`/esp-idf" ]; then echo '$(IDF_PATH)/export.sh'; else echo '$(HOME)/.espressif/tools/activate_idf_$(IDF_VERSION).sh'; fi)
+IDF_INSTALL_PATH ?= $(shell echo `pwd`/esp-idf)
+IDF_INSTALL_TOOLS_PATH ?= $(shell echo `pwd`/esp-idf-tools)
 IDF_EXPORT_QUIET ?= 1
 IDF_GITHUB_ASSETS ?= dl.espressif.com/github_assets
 MAKEFLAGS += --silent
@@ -31,7 +37,7 @@ prepare: submodules sdk
 
 .PHONY: submodules
 submodules:
-	if [ ! -f .submodules_update_done ]; then \
+	if [ ! -f .submodules_update_done ] || [ ! -f components/esp_hosted/CMakeLists.txt ]; then \
 		echo "Updating submodules"; \
 		git submodule update --init --recursive; \
 		touch .submodules_update_done; \
@@ -39,25 +45,43 @@ submodules:
 
 .PHONY: sdk
 sdk:
-	if test -d "$(IDF_PATH)"; then echo -e "ESP-IDF target folder exists!\r\nPlease remove the folder or un-set the environment variable."; exit 1; fi
-	if test -d "$(IDF_TOOLS_PATH)"; then echo -e "ESP-IDF tools target folder exists!\r\nPlease remove the folder or un-set the environment variable."; exit 1; fi
-	git clone --recursive --branch "$(IDF_BRANCH)" https://github.com/espressif/esp-idf.git "$(IDF_PATH)" --depth=1 --shallow-submodules
-	#cd "$(IDF_PATH)"; git fetch origin "$(IDF_COMMIT)" --recurse-submodules || true
-	#cd "$(IDF_PATH)"; git checkout "$(IDF_COMMIT)"
-	cd "$(IDF_PATH)"; git submodule update --init --recursive
-	cd "$(IDF_PATH)"; bash install.sh all
+	if test -d "$(IDF_INSTALL_PATH)"; then echo -e "ESP-IDF target folder exists!\r\nPlease remove the folder or un-set the environment variable."; exit 1; fi
+	if test -d "$(IDF_INSTALL_TOOLS_PATH)"; then echo -e "ESP-IDF tools target folder exists!\r\nPlease remove the folder or un-set the environment variable."; exit 1; fi
+	git clone --recursive --branch "$(IDF_BRANCH)" https://github.com/espressif/esp-idf.git "$(IDF_INSTALL_PATH)" --depth=1 --shallow-submodules
+	cd "$(IDF_INSTALL_PATH)"; git submodule update --init --recursive
+	cd "$(IDF_INSTALL_PATH)"; IDF_TOOLS_PATH="$(IDF_INSTALL_TOOLS_PATH)" bash install.sh all
+
+.PHONY: eim-sdk
+eim-sdk:
+	eim install --do-not-track true -i $(IDF_VERSION)
+
+.PHONY: check-sdk
+check-sdk:
+	if test -d "$(IDF_PATH)"; then \
+		printf '%s\n' "ESP-IDF $(IDF_VERSION) found at $(IDF_PATH)"; \
+	else \
+		printf 'ESP-IDF SDK not found. %s\n' "Install ESP-IDF $(IDF_VERSION) with 'make prepare' (into this folder) or 'make eim-sdk' (Espressif installation manager), or set IDF_PATH and IDF_TOOLS_PATH (or create .IDF_PATH and .IDF_TOOLS_PATH)." >&2; \
+		exit 1; \
+	fi
+
+.PHONY: print-sdk
+print-sdk:
+	echo "ESP-IDF version:            $(IDF_VERSION)"
+	echo "ESP-IDF path:               $(IDF_PATH)"
+	echo "ESP-IDF tools:              $(IDF_TOOLS_PATH)"
+	echo "ESP-IDF source command:     $(IDF_SOURCE)"
 
 .PHONY: removesdk
 removesdk:
-	rm -rf "$(IDF_PATH)"
-	rm -rf "$(IDF_TOOLS_PATH)"
+	rm -rf "$(IDF_INSTALL_PATH)"
+	rm -rf "$(IDF_INSTALL_TOOLS_PATH)"
 
 .PHONY: refreshsdk
 refreshsdk: removesdk sdk
 
 .PHONY: menuconfig
 menuconfig:
-	source "$(IDF_PATH)/export.sh" && idf.py menuconfig -DDEVICE=$(DEVICE)
+	source "$(IDF_SOURCE)" && idf.py menuconfig -DDEVICE=$(DEVICE)
 
 # Cleaning
 
@@ -76,79 +100,65 @@ fullclean: clean
 
 # Check if build environment is set up correctly
 .PHONY: checkbuildenv
-checkbuildenv:
+checkbuildenv: check-sdk
 	if [ -z "$(IDF_PATH)" ]; then echo "IDF_PATH is not set!"; exit 1; fi
 	if [ -z "$(IDF_TOOLS_PATH)" ]; then echo "IDF_TOOLS_PATH is not set!"; exit 1; fi
-	# Check if the IDF commit is the one we need
-	#if [ -d "$(IDF_PATH)" ]; then \
-	#	if [ "$(IDF_COMMIT)" != "$(shell cd $(IDF_PATH); git rev-parse HEAD)" ]; then \
-	#		echo "ESP-IDF commit id does not match! Expected '$(IDF_COMMIT)' got '$(shell git rev-parse HEAD)'"; \
-	#		echo "Run $ make refreshsdk"; \
-	#		echo "To update the ESP-IDF to the correct commit id"; \
-	#		echo "Or set the IDF_COMMIT variable in the Makefile to the correct commit id"; \
-	#		exit 1; \
-	#	fi; \
-	#fi
 
 # Building
 
 .PHONY: build
 build: checkbuildenv submodules
-	source "$(IDF_PATH)/export.sh" >/dev/null && idf.py -B $(BUILD) -DDEVICE=$(DEVICE) build
+	source "$(IDF_SOURCE)" >/dev/null && idf.py -B $(BUILD) -DDEVICE=$(DEVICE) build
 
 .PHONY: merge
 merge: build
-	source "$(IDF_PATH)/export.sh" >/dev/null && idf.py -B $(BUILD) -DDEVICE=$(DEVICE) merge-bin
+	source "$(IDF_SOURCE)" >/dev/null && idf.py -B $(BUILD) -DDEVICE=$(DEVICE) merge-bin
 
 # Hardware
 
 .PHONY: flash
 flash: build
-	source "$(IDF_PATH)/export.sh" && \
+	source "$(IDF_SOURCE)" && \
 	idf.py -B $(BUILD) flash -p $(RADIOPORT)
 
 .PHONY: flashmonitor
 flashmonitor: build
-	source "$(IDF_PATH)/export.sh" && \
+	source "$(IDF_SOURCE)" && \
 	idf.py -B $(BUILD) flash -p $(RADIOPORT) monitor
 
 .PHONY: erase
 erase:
-	source "$(IDF_PATH)/export.sh" && idf.py -B $(BUILD) erase-flash -p $(RADIOPORT)
+	source "$(IDF_SOURCE)" && idf.py -B $(BUILD) erase-flash -p $(RADIOPORT)
 
 .PHONY: monitor
 monitor:
-	source "$(IDF_PATH)/export.sh" && idf.py -B $(BUILD) monitor -p $(RADIOPORT)
+	source "$(IDF_SOURCE)" && idf.py -B $(BUILD) monitor -p $(RADIOPORT)
 
 .PHONY: openocd
 openocd:
-	source "$(IDF_PATH)/export.sh" && idf.py -B $(BUILD) -DDEVICE=$(DEVICE) openocd
+	source "$(IDF_SOURCE)" && idf.py -B $(BUILD) -DDEVICE=$(DEVICE) openocd
 
 .PHONY: gdb
 gdb:
-	source "$(IDF_PATH)/export.sh" && idf.py -B $(BUILD) -DDEVICE=$(DEVICE) gdb
-
-.PHONY: gdbgui
-gdbgui:
-	source "$(IDF_PATH)/export.sh" && idf.py -B $(BUILD) -DDEVICE=$(DEVICE) gdbgui
+	source "$(IDF_SOURCE)" && idf.py -B $(BUILD) -DDEVICE=$(DEVICE) gdb
 
 .PHONY: gdbtui
 gdbtui:
-	source "$(IDF_PATH)/export.sh" && idf.py -B $(BUILD) -DDEVICE=$(DEVICE) gdbtui
+	source "$(IDF_SOURCE)" && idf.py -B $(BUILD) -DDEVICE=$(DEVICE) gdbtui
 
 # Tools
 
 .PHONY: size
 size:
-	source "$(IDF_PATH)/export.sh" && idf.py -B $(BUILD) size
+	source "$(IDF_SOURCE)" && idf.py -B $(BUILD) size
 
 .PHONY: size-components
 size-components:
-	source "$(IDF_PATH)/export.sh" && idf.py -B $(BUILD) size-components
+	source "$(IDF_SOURCE)" && idf.py -B $(BUILD) size-components
 
 .PHONY: size-files
 size-files:
-	source "$(IDF_PATH)/export.sh" && idf.py -B $(BUILD) size-files
+	source "$(IDF_SOURCE)" && idf.py -B $(BUILD) size-files
 
 # Formatting
 

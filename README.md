@@ -4,45 +4,43 @@ Firmware for the ESP32-C6 radio module on the Tanmatsu.
 
 ## Source
 
-Based on [esp-hosted-mcu](https://github.com/espressif/esp-hosted-mcu/).
+Built on [esp-hosted-mcu](https://github.com/espressif/esp-hosted-mcu/) 3.x, which is included as a git submodule in `components/esp_hosted`. The Tanmatsu protocol servers (LoRa, infrared, system, Badgelink, echo, IEEE 802.15.4) and the radio CLI are in `main/tanmatsu`.
 
-Upstream version: v2.12.3
+- esp-hosted-mcu: `main` at `47edd5e3` (v3.1.0-127)
+- ESP-IDF: v6.1.1
 
-## How to update
+The radio keeps speaking the esp-hosted **2.x** wire protocol (SDIO streaming mode, RPC V2), because the P4 launcher uses an esp-hosted 2.x host. `main/CMakeLists.txt` refuses to build if that configuration is changed. See `REPORT.md`.
 
-Note that these instructions might not work on future releases of ESP-HOSTED, please adjust where needed.
-
-- Download the latest release archive from the [Component Registry](https://components.espressif.com/components/espressif/esp_hosted/versions/2.12.3/readme) by clicking "download archive".
-- Delete all files from the `main` folder, except for the `Tanmatsu` folder.
-- Copy all files from the `slave/main` folder into the `main` folder.
-- Open `main/CMakeLists.txt` with an editor and add the snippet below above `register_component()`:
+## Building
 
 ```
-# Requires
-set(COMPONENT_REQUIRES esp_timer esptool_py bootloader main nvs_flash esp_rom esp_wifi wpa_supplicant protocomm protobuf-c driver app_update esp_driver_gpio esp_driver_spi)
-
-# Tanmatsu
-set(tanmatsu_dir "tanmatsu")
-list(APPEND COMPONENT_SRCS "${tanmatsu_dir}/tanmatsu_main.c")
-list(APPEND COMPONENT_SRCS "${tanmatsu_dir}/lora/lora_protocol_server.c")
-list(APPEND COMPONENT_SRCS "${tanmatsu_dir}/badgelink/badgelink_protocol_server.c")
-list(APPEND COMPONENT_SRCS "${tanmatsu_dir}/echo/echo_protocol_server.c")
-list(APPEND COMPONENT_SRCS "${tanmatsu_dir}/infrared/ir_nec_encoder.c")
-list(APPEND COMPONENT_SRCS "${tanmatsu_dir}/infrared/ir_protocol_server.c")
-list(APPEND COMPONENT_SRCS "${tanmatsu_dir}/system/system_protocol_server.c")
-list(APPEND COMPONENT_SRCS "${tanmatsu_dir}/ieee802154/ieee802154_protocol_server.c")
-list(APPEND COMPONENT_ADD_INCLUDEDIRS "${tanmatsu_dir}")
-list(APPEND COMPONENT_ADD_INCLUDEDIRS "${tanmatsu_dir}/lora")
-list(APPEND COMPONENT_ADD_INCLUDEDIRS "${tanmatsu_dir}/badgelink")
-list(APPEND COMPONENT_ADD_INCLUDEDIRS "${tanmatsu_dir}/echo")
-list(APPEND COMPONENT_ADD_INCLUDEDIRS "${tanmatsu_dir}/infrared")
-list(APPEND COMPONENT_ADD_INCLUDEDIRS "${tanmatsu_dir}/system")
-list(APPEND COMPONENT_ADD_INCLUDEDIRS "${tanmatsu_dir}/ieee802154")
+git submodule update --init --recursive
+make build DEVICE=tanmatsu   # or DEVICE=why2025
+make compress DEVICE=tanmatsu # merged-binary.zz + instructions.json for radio updates from the P4
 ```
+
+ESP-IDF is found through `.IDF_PATH`, then `./esp-idf` (`make prepare`), then an EIM installation in `~/.espressif/v6.1.1` (`make eim-sdk`). `make print-sdk` shows which one is used.
+
+## How to update esp-hosted
+
+```
+cd components/esp_hosted
+git fetch origin
+git checkout <new commit or tag>
+git submodule update --init --recursive
+cd ../..
+git add components/esp_hosted
+```
+
+Then rebuild both devices and check:
+
+- the build-time guard in `main/CMakeLists.txt` still passes (SDIO STREAM, RPC V2, MCU host)
+- new Kconfig options with defaults that change behaviour (compare `sdkconfig_<device>` before and after)
+- `main/tanmatsu/cli/tanmatsu_cli.c` against upstream `coprocessor/features/eh_cp_feat_cli/src/eh_cp_cli.c`, and port fixes
 
 ## Authors
 
-Copyright 2026 Nicolai Electronics
+Copyright 2027 Nicolai Electronics
 
 Copyright 2021-2026 Espressif Systems (Shanghai) CO LTD
 

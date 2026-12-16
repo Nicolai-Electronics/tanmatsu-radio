@@ -4,8 +4,9 @@
 #include "driver/spi_common.h"
 #include "echo_protocol_server.h"
 #include "esp_err.h"
-#include "esp_hosted_coprocessor.h"
-#include "esp_hosted_peer_data.h"
+#include "esp_event.h"
+#include "eh_cp.h"
+#include "eh_cp_feat_peer_data.h"
 #include "esp_log.h"
 #include "esp_log_level.h"
 #include "ieee802154_protocol_server.h"
@@ -14,6 +15,7 @@
 #include "nvs_flash.h"
 #include "priv_events.h"
 #include "system_protocol_server.h"
+#include "tanmatsu_cli.h"
 
 #include "hardware.h"
 
@@ -114,7 +116,12 @@ void app_main(void) {
 
     gpio_install_isr_service(0);
 
-    esp_hosted_coprocessor_init();
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
+
+    // Starts the esp-hosted co-processor (SDIO transport, RPC, Wi-Fi, BT and
+    // peer data). Returns after all enabled features have been initialized,
+    // so the protocol servers below can register their callbacks.
+    ESP_ERROR_CHECK(eh_cp_init());
 
     res = echo_protocol_initialize();
     if (res != ESP_OK) {
@@ -158,5 +165,8 @@ void app_main(void) {
 
     ulp_init();
 
-    esp_log_level_set("slave_rpc", ESP_LOG_WARN);
+    res = tanmatsu_cli_start();
+    if (res != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to start CLI: %s", esp_err_to_name(res));
+    }
 }

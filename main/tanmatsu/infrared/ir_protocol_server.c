@@ -1,18 +1,17 @@
 #include "ir_protocol_server.h"
 #include <stdbool.h>
 #include <stdio.h>
+#include <string.h>
 #include "driver/gpio.h"
 #include "driver/rmt_tx.h"
 #include "esp_err.h"
-#include "esp_hosted_peer_data.h"
+#include "eh_cp_feat_peer_data.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
-#include "interface.h"
 #include "ir_nec_encoder.h"
 #include "nvs.h"
 #include "priv_events.h"
-#include "sdio_slave_api.h"
 #include "hardware.h"
 
 static const char*          TAG         = "ir";
@@ -22,7 +21,7 @@ static rmt_encoder_handle_t nec_encoder = NULL;
 extern uint8_t protocol_server_reply_buffer[512];
 
 static void generate_custom_event(uint32_t event_id, uint8_t* event_data, size_t event_data_len) {
-    esp_err_t res = esp_hosted_send_custom_data(event_id, event_data, event_data_len);
+    esp_err_t res = eh_cp_feat_peer_data_send(event_id, event_data, event_data_len);
     if (res != ESP_OK) {
         ESP_LOGE(TAG, "Failed to send event: %s", esp_err_to_name(res));
     }
@@ -91,14 +90,17 @@ static void ir_protocol_get_information(uint32_t sequence_number) {
                           sizeof(infrared_protocol_header_t) + sizeof(infrared_protocol_information_t));
 }
 
-static void ir_protocol_set_configuration(uint32_t sequence_number, uint8_t* payload, size_t payload_length) {
+static void ir_protocol_set_configuration(uint32_t sequence_number, const uint8_t* payload, size_t payload_length) {
     if (payload_length != sizeof(infrared_protocol_configuration_t)) {
         ESP_LOGW(TAG, "Failed to apply infrared configuration: unexpected length (%u)", payload_length);
         infrared_protocol_send_nack(sequence_number);
         return;
     }
 
-    infrared_protocol_configuration_t* config = (infrared_protocol_configuration_t*)payload;
+    // Work on a copy: the request buffer is read-only
+    infrared_protocol_configuration_t config_copy;
+    memcpy(&config_copy, payload, sizeof(config_copy));
+    infrared_protocol_configuration_t* config = &config_copy;
 
     if (nec_encoder == NULL || tx_channel == NULL) {
         infrared_protocol_send_nack(sequence_number);
@@ -159,7 +161,7 @@ static void ir_protocol_send_nec(uint32_t sequence_number, const uint8_t* data, 
     infrared_protocol_send_ack(sequence_number);
 }
 
-static void ir_protocol_packet_callback(uint32_t msg_id, const uint8_t* request_buffer, size_t request_length) {
+static void ir_protocol_packet_callback(uint32_t msg_id, const uint8_t* request_buffer, size_t request_length, void* ctx) {
     if (msg_id != TANMATSU_EVENT_IR) {
         ESP_LOGW(TAG, "Received message with unexpected ID: %d", msg_id);
         return;
@@ -210,7 +212,7 @@ esp_err_t infrared_protocol_initialize(void) {
         return res;
     }
 
-    res = esp_hosted_register_custom_callback(TANMATSU_EVENT_IR, ir_protocol_packet_callback);
+    res = eh_cp_feat_peer_data_register_callback(TANMATSU_EVENT_IR, ir_protocol_packet_callback, NULL);
     if (res != ESP_OK) {
         ESP_LOGE(TAG, "Failed to register IR protocol callback: %s", esp_err_to_name(res));
         return res;

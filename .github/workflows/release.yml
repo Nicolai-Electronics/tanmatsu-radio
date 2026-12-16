@@ -29,5 +29,7 @@ jobs:
         run: |
           gh release upload ${{ github.event.workflow_run.head_branch }} tanmatsu.zip
           gh release upload ${{ github.event.workflow_run.head_branch }} tanmatsu-ota.zip
+          gh release upload ${{ github.event.workflow_run.head_branch }} why2025.zip
+          gh release upload ${{ github.event.workflow_run.head_branch }} why2025-ota.zip
         env:
           GH_TOKEN: ${{ github.token }}
