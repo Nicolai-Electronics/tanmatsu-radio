@@ -7,7 +7,7 @@
 #include <unistd.h>
 #include "esp_app_desc.h"
 #include "esp_err.h"
-#include "esp_hosted_peer_data.h"
+#include "eh_cp_feat_peer_data.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -22,7 +22,7 @@ static const char* TAG = "system";
 extern uint8_t protocol_server_reply_buffer[512];
 
 static void generate_custom_event(uint32_t event_id, uint8_t* event_data, size_t event_data_len) {
-    esp_err_t res = esp_hosted_send_custom_data(event_id, event_data, event_data_len);
+    esp_err_t res = eh_cp_feat_peer_data_send(event_id, event_data, event_data_len);
     if (res != ESP_OK) {
         ESP_LOGE(TAG, "Failed to send event: %s", esp_err_to_name(res));
     }
@@ -517,7 +517,7 @@ static void system_protocol_set_configuration(uint32_t sequence_number, const ui
              request->country_code[0], request->country_code[1]);
 }
 
-static void system_protocol_packet_callback(uint32_t msg_id, const uint8_t* request_buffer, size_t request_length) {
+static void system_protocol_packet_callback(uint32_t msg_id, const uint8_t* request_buffer, size_t request_length, void* ctx) {
     if (msg_id != TANMATSU_EVENT_SYSTEM) {
         ESP_LOGW(TAG, "Received message with unexpected ID: %d", msg_id);
         return;
@@ -568,7 +568,7 @@ static void system_protocol_packet_callback(uint32_t msg_id, const uint8_t* requ
 }
 
 esp_err_t system_protocol_initialize(void) {
-    esp_err_t res = esp_hosted_register_custom_callback(TANMATSU_EVENT_SYSTEM, system_protocol_packet_callback);
+    esp_err_t res = eh_cp_feat_peer_data_register_callback(TANMATSU_EVENT_SYSTEM, system_protocol_packet_callback, NULL);
     if (res != ESP_OK) {
         return res;
     }

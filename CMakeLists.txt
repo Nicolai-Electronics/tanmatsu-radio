@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.5)
+cmake_minimum_required(VERSION 3.22)
 
 if(DEVICE STREQUAL "")
 	set(DEVICE "$ENV{TARGET}")
@@ -21,6 +21,5 @@ else()
 endif()
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-set(APPEND EXCLUDE_COMPONENTS lwip esp_netif)
 project(${DEVICE}-radio)
 idf_build_set_property(COMPILE_OPTIONS "-fdiagnostics-color=always" APPEND)

@@ -1,139 +1,65 @@
-if(IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/common")
-	set(common_dir "${CMAKE_CURRENT_SOURCE_DIR}/common")
-else()
-	set(common_dir "../../common")
-endif()
+# Tanmatsu radio firmware (ESP32-C6 co-processor for the ESP32-P4).
+# The esp-hosted co-processor itself comes from components/esp_hosted
+# (git submodule of espressif/esp-hosted-mcu).
 
-set(COMPONENT_SRCS
-	"${common_dir}/proto/esp_hosted_rpc.pb-c.c"
-	"${common_dir}/utils/esp_hosted_cli.c"
-	"protocomm_pserial.c"
-	"esp_hosted_coprocessor.c"
-	"mempool.c"
-	"stats.c"
-	"mempool_ll.c"
-	"host_power_save.c"
-	"slave_light_sleep.c"
-	"nw_split_router.c"
-	"slave_transport_gpio_pin_guard.c"
-	"slave_gpio_expander.c"
-	"slave_ext_coex.c"
-	"slave_control.c"
-)
-
-if(CONFIG_SOC_BT_SUPPORTED)
-	list(APPEND COMPONENT_SRCS "slave_bt.c")
-endif()
-
-if(CONFIG_ESP_HOSTED_CP_WIFI)
-	list(APPEND COMPONENT_SRCS "slave_wifi_std.c")
-endif()
-
-if(CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT)
-	list(APPEND COMPONENT_SRCS "slave_wifi_enterprise.c")
-endif()
-
-if (CONFIG_ESP_HOSTED_NETWORK_SPLIT_ENABLED)
-	list(APPEND COMPONENT_SRCS "slave_network_split.c")
-endif()
-
-set(COMPONENT_ADD_INCLUDEDIRS
-	"."
-	"${common_dir}"
-	"${common_dir}/log"
-	"${common_dir}/proto"
-	"${common_dir}/rpc"
-	"${common_dir}/transport"
-)
-
-if(CONFIG_SOC_BT_SUPPORTED)
-# Select BT UART code based on IDF Target
-if(CONFIG_IDF_TARGET_ESP32)
-	list(APPEND COMPONENT_SRCS slave_bt_uart_esp32.c)
-elseif(CONFIG_IDF_TARGET_ESP32C3 OR CONFIG_IDF_TARGET_ESP32S3)
-	list(APPEND COMPONENT_SRCS slave_bt_uart_esp32c3_s3.c)
-else()
-	list(APPEND COMPONENT_SRCS slave_bt_uart_esp32xx.c)
-endif()
-endif()
-
-if(CONFIG_ESP_SDIO_HOST_INTERFACE)
-	list(APPEND COMPONENT_SRCS sdio_slave_api.c)
-elseif(CONFIG_ESP_SPI_HOST_INTERFACE)
-	list(APPEND COMPONENT_SRCS spi_slave_api.c)
-elseif(CONFIG_ESP_SPI_HD_MODE)
-	list(APPEND COMPONENT_SRCS spi_hd_slave_api.c)
-else(CONFIG_ESP_UART_HOST_INTERFACE)
-	list(APPEND COMPONENT_SRCS uart_slave_api.c)
-endif()
-
-if(CONFIG_ESP_HOSTED_ENABLE_PEER_DATA_TRANSFER)
-	list(APPEND COMPONENT_SRCS example_peer_data_transfer.c)
-endif()
-
-if(CONFIG_ESP_HOSTED_COPROCESSOR_EXAMPLE_LIGHT_SLEEP)
-	list(APPEND COMPONENT_SRCS example_light_sleep.c)
-endif()
-
-if(CONFIG_ESP_HOSTED_COPROCESSOR_EXAMPLE_MQTT)
-	list(APPEND COMPONENT_SRCS example_mqtt_client.c)
-endif()
-
-if(CONFIG_ESP_HOSTED_COPROCESSOR_EXAMPLE_HTTP_CLIENT)
-	list(APPEND COMPONENT_SRCS example_http_client.c)
-endif()
-
-# cli
-list(APPEND COMPONENT_ADD_INCLUDEDIRS "${common_dir}/utils")
-#list(APPEND COMPONENT_SRCS "${common_dir}/utils/esp_hosted_cli.c")
-
-# Requires
-set(COMPONENT_REQUIRES esp_timer esptool_py bootloader main nvs_flash esp_rom esp_wifi wpa_supplicant protocomm protobuf-c driver app_update esp_driver_gpio esp_driver_spi ulp)
-
-# Tanmatsu
 set(tanmatsu_dir "tanmatsu")
-list(APPEND COMPONENT_SRCS "${tanmatsu_dir}/tanmatsu_main.c")
-list(APPEND COMPONENT_SRCS "${tanmatsu_dir}/lora/lora_protocol_server.c")
-list(APPEND COMPONENT_SRCS "${tanmatsu_dir}/badgelink/badgelink_protocol_server.c")
-list(APPEND COMPONENT_SRCS "${tanmatsu_dir}/echo/echo_protocol_server.c")
-list(APPEND COMPONENT_SRCS "${tanmatsu_dir}/infrared/ir_nec_encoder.c")
-list(APPEND COMPONENT_SRCS "${tanmatsu_dir}/infrared/ir_protocol_server.c")
-list(APPEND COMPONENT_SRCS "${tanmatsu_dir}/system/system_protocol_server.c")
-list(APPEND COMPONENT_SRCS "${tanmatsu_dir}/ieee802154/ieee802154_protocol_server.c")
-list(APPEND COMPONENT_SRCS "${tanmatsu_dir}/cli/esp_hosted_tanmatsu_cli.c")
-list(APPEND COMPONENT_SRCS "${tanmatsu_dir}/ulp_functions.c")
-list(APPEND COMPONENT_ADD_INCLUDEDIRS "${tanmatsu_dir}")
-list(APPEND COMPONENT_ADD_INCLUDEDIRS "${tanmatsu_dir}/lora")
-list(APPEND COMPONENT_ADD_INCLUDEDIRS "${tanmatsu_dir}/badgelink")
-list(APPEND COMPONENT_ADD_INCLUDEDIRS "${tanmatsu_dir}/echo")
-list(APPEND COMPONENT_ADD_INCLUDEDIRS "${tanmatsu_dir}/infrared")
-list(APPEND COMPONENT_ADD_INCLUDEDIRS "${tanmatsu_dir}/system")
-list(APPEND COMPONENT_ADD_INCLUDEDIRS "${tanmatsu_dir}/ieee802154")
-list(APPEND COMPONENT_ADD_INCLUDEDIRS "${tanmatsu_dir}/cli")
-list(APPEND COMPONENT_ADD_INCLUDEDIRS "${tanmatsu_dir}/ulp")
 
+idf_component_register(
+    SRCS
+        "${tanmatsu_dir}/tanmatsu_main.c"
+        "${tanmatsu_dir}/lora/lora_protocol_server.c"
+        "${tanmatsu_dir}/badgelink/badgelink_protocol_server.c"
+        "${tanmatsu_dir}/echo/echo_protocol_server.c"
+        "${tanmatsu_dir}/infrared/ir_nec_encoder.c"
+        "${tanmatsu_dir}/infrared/ir_protocol_server.c"
+        "${tanmatsu_dir}/system/system_protocol_server.c"
+        "${tanmatsu_dir}/ieee802154/ieee802154_protocol_server.c"
+        "${tanmatsu_dir}/cli/tanmatsu_cli.c"
+        "${tanmatsu_dir}/ulp_functions.c"
+    INCLUDE_DIRS
+        "${tanmatsu_dir}"
+        "${tanmatsu_dir}/lora"
+        "${tanmatsu_dir}/badgelink"
+        "${tanmatsu_dir}/echo"
+        "${tanmatsu_dir}/infrared"
+        "${tanmatsu_dir}/system"
+        "${tanmatsu_dir}/ieee802154"
+        "${tanmatsu_dir}/cli"
+        "${tanmatsu_dir}/ulp"
+    REQUIRES
+        esp_hosted
+        esp_event
+        esp_wifi
+        esp_timer
+        esp_app_format
+        nvs_flash
+        app_update
+        console
+        lwip
+        heap
+        esp_driver_gpio
+        esp_driver_spi
+        esp_driver_rmt
+        esp_driver_ledc
+        ulp
+)
+
+# The P4 launcher links an esp-hosted 2.x host (esp-hosted-tanmatsu 2.12.3~1).
+# These settings keep the radio on the 2.x wire format. See REPORT.md section 4.
+if(NOT CONFIG_EH_TRANSPORT_CP_SDIO_MODE_STREAM OR NOT CONFIG_ESP_HOSTED_CP_RPC_V2 OR NOT CONFIG_ESP_HOSTED_CP_FOR_MCU)
+    message(FATAL_ERROR "Radio must stay 2.x-wire compatible: SDIO STREAM + RPC V2 + CP_FOR_MCU (see REPORT.md section 4)")
+endif()
+if(NOT CONFIG_ESP_CACHE_MALLOC)
+    message(FATAL_ERROR "SDIO STREAM mode needs CONFIG_ESP_CACHE_MALLOC=y (see REPORT.md section 4.4)")
+endif()
 
 if(DEVICE STREQUAL "tanmatsu")
-	add_compile_definitions(DEVICE_IS_TANMATSU)
-endif ()
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE DEVICE_IS_TANMATSU)
+elseif(DEVICE STREQUAL "why2025")
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE DEVICE_IS_WHY2025)
+endif()
 
-if(DEVICE STREQUAL "why2025")
-	add_compile_definitions(DEVICE_IS_WHY2025)
-endif ()
-
-
-register_component()
-
-# Tanmatsu ULP
-set(ulp_lp_core_sources
-	"${tanmatsu_dir}/ulp/main.c"
-)
+# Tanmatsu ULP (LP core) program
+set(ulp_lp_core_sources "${tanmatsu_dir}/ulp/main.c")
 set(ulp_exp_dep_srcs "${tanmatsu_dir}/ulp_functions.c")
 ulp_embed_binary(tanmatsu_ulp "${ulp_lp_core_sources}" "${ulp_exp_dep_srcs}")
-
-# Add directory of protocomm_priv.h to include paths
-idf_component_get_property(protocomm_dir protocomm COMPONENT_DIR)
-target_include_directories(${COMPONENT_LIB} PRIVATE "${protocomm_dir}/src/common")
-
-# Add linker options to wrap esp_wifi_init function
-target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_wifi_init")

@@ -1,53 +1,78 @@
 /*
- * SPDX-FileCopyrightText: 2024-2026 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2021-2025 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
+ *
+ * Tanmatsu copy of the esp-hosted-mcu co-processor CLI
+ * (coprocessor/features/eh_cp_feat_cli/src/eh_cp_cli.c at upstream commit
+ * 47edd5e3, v3.1.0-127). Kept in this repository so Tanmatsu-specific
+ * commands can be added to diag_cmds[]. The stock feature is disabled with
+ * CONFIG_ESP_HOSTED_CP_FEAT_CLI=n.
+ *
+ * Local changes: public functions renamed to tanmatsu_cli_*, the feature
+ * auto-init registration replaced by tanmatsu_cli_start(), prompt "radio> ".
  */
 
 
-#include "esp_hosted_cli.h"
-#include "sdkconfig.h"
-#include "esp_idf_version.h"
+#include "tanmatsu_cli.h"
+#include "eh_cp_master_config.h"
+#include "eh_cp_utils.h"
 
-#include "esp_console.h"
-
-#ifdef CONFIG_ESP_HOSTED_ENABLED
-#include "port_esp_hosted_host_config.h"
-#include "esp_hosted_power_save.h"
-#endif
-
-#ifdef H_ESP_HOSTED_CLI_ENABLED
-
+#include "eh_cp_feat_debug.h"
 #include <stdio.h>
 #include <string.h>
 #include <esp_log.h>
-#include <esp_err.h>
-#include <esp_heap_caps.h>
-
+#include <esp_console.h>
 #ifdef CONFIG_HEAP_TRACING
- #include <esp_heap_trace.h>
+#include <esp_heap_trace.h>
 #endif
-
-
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <freertos/semphr.h>
 #include <esp_wifi.h>
 #include "lwip/sockets.h"
-
-/* This should be agnostic, later */
-#ifdef CONFIG_ESP_HOSTED_COPROCESSOR
-  #include "iperf.h"
-  #include "wifi_cmd.h"
-  #include "iperf_cmd.h"
-  #include "ping_cmd.h"
-  #include "esp_attr.h"
-
-  #define H_IRAM_ATTR IRAM_ATTR
-#else
-  #define H_IRAM_ATTR
+#if EH_CP_FEAT_HOST_PS_READY
+#include "eh_cp_feat_host_ps_apis.h"
 #endif
 
-static const char *TAG = "esp_cli";
+static const char *TAG = "tanmatsu_cli";
+
+static esp_console_repl_t *s_repl = NULL;
+static int                 s_cli_started = 0;
+
+/* Serialises start/stop with cli_start_task. */
+static SemaphoreHandle_t   s_cli_lock = NULL;
+
+static void cli_lock(void)
+{
+	if (s_cli_lock)
+		xSemaphoreTake(s_cli_lock, portMAX_DELAY);
+}
+
+static void cli_unlock(void)
+{
+	if (s_cli_lock)
+		xSemaphoreGive(s_cli_lock);
+}
+
+static void cli_start_task(void *arg)
+{
+	(void)arg;
+	(void)tanmatsu_cli_start_now("radio> ");
+	vTaskDelete(NULL);
+}
+
+/* The console probe waits up to 500 ms for a terminal to answer, so the
+ * REPL is started from its own task instead of blocking app_main(). */
+esp_err_t tanmatsu_cli_start(void)
+{
+	if (!s_cli_lock && !(s_cli_lock = xSemaphoreCreateMutex()))
+		return ESP_ERR_NO_MEM;
+	if (xTaskCreate(cli_start_task, "cli_start", EH_CP_TASK_STACK_SIZE, NULL,
+	                tskIDLE_PRIORITY + 1, NULL) != pdPASS)
+		return ESP_ERR_NO_MEM;
+	return ESP_OK;
+}
 
 static int task_dump_cli_handler(int argc, char *argv[])
 {
@@ -66,10 +91,10 @@ static int task_dump_cli_handler(int argc, char *argv[])
 	printf("\tName\tNumber\tPriority\tStackWaterMark\n");
 	for (int i = 0; i < num_of_tasks; i++) {
 		printf("%16s\t%u\t%u\t%u\n",
-				task_array[i].pcTaskName,
-				(unsigned) task_array[i].xTaskNumber,
-				(unsigned) task_array[i].uxCurrentPriority,
-				(unsigned) task_array[i].usStackHighWaterMark);
+			   task_array[i].pcTaskName,
+			   (unsigned int) task_array[i].xTaskNumber,
+			   (unsigned int) task_array[i].uxCurrentPriority,
+			   (unsigned int) task_array[i].usStackHighWaterMark);
 	}
 	free(task_array);
 #endif
@@ -91,35 +116,40 @@ static int cpu_dump_cli_handler(int argc, char *argv[])
 	return 0;
 }
 
-static void print_heap_stats(void)
-{
-	uint32_t freeSize = esp_get_free_heap_size();
-	printf("The available total size of heap:%" PRIu32 "\n", freeSize);
-
-	printf("\tDescription\tInternal\tSPIRAM\n");
-	printf("Current Free Memory\t%d\t\t%d\n",
-			heap_caps_get_free_size(MALLOC_CAP_8BIT) - heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
-			heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
-	printf("Largest Free Block\t%d\t\t%d\n",
-			heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL),
-			heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
-	printf("Min. Ever Free Size\t%d\t\t%d\n",
-			heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL),
-			heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));
-}
-
 static int mem_dump_cli_handler(int argc, char *argv[])
 {
 	/* Just to go to the next line */
 	printf("\n");
-	print_heap_stats();
+	eh_cp_utils_dump_mem_stats();
+	return 0;
+}
+
+static int debug_heap_cli_handler(int argc, char *argv[])
+{
+	printf("\n");
+	if (argc < 2) {
+		printf("usage: debug-heap <on|off|status>\n");
+		return 0;
+	}
+
+	if (strcmp(argv[1], "on") == 0) {
+		eh_cp_feat_debug_heap_set_enabled(true);
+	} else if (strcmp(argv[1], "off") == 0) {
+		eh_cp_feat_debug_heap_set_enabled(false);
+	} else if (strcmp(argv[1], "status") == 0) {
+		printf("debug-heap: %s\n",
+		       eh_cp_feat_debug_heap_is_enabled() ? "on" : "off");
+	} else {
+		printf("invalid arg: %s\n", argv[1]);
+		printf("usage: debug-heap <on|off|status>\n");
+	}
 	return 0;
 }
 
 #ifdef CONFIG_HEAP_TRACING
 static int heap_trace_records;
 static heap_trace_record_t *heap_trace_records_buf;
-static void cli_heap_trace_start(void)
+static void cli_heap_trace_start()
 {
 	/* Just to go to the next line */
 	printf("\n");
@@ -147,7 +177,7 @@ error1:
 	return;
 }
 
-static void cli_heap_trace_stop(void)
+static void cli_heap_trace_stop()
 {
 	/* Just to go to the next line */
 	printf("\n");
@@ -196,7 +226,6 @@ static int reboot_cli_handler(int argc, char *argv[])
 {
 	/* Just to go to the next line */
 	printf("\n");
-	esp_unregister_shutdown_handler((shutdown_handler_t)esp_wifi_stop);
 	esp_restart();
 	return 0;
 }
@@ -205,8 +234,10 @@ static int crash_device_handler(int argc, char** argv)
 {
 	printf("Crashing the device now...\n");
 
-	// Writing at invalid address
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wnull-dereference"
 	*(int *) (0x0) = 0;
+#pragma GCC diagnostic pop
 	return ESP_OK;
 }
 
@@ -258,31 +289,25 @@ static int sock_dump_cli_handler(int argc, char *argv[])
 	return 0;
 }
 
-#if defined(H_HOST_PS_ALLOWED)
-#ifdef H_ESP_HOSTED_HOST
-static int power_save_cli_handler(int argc, char *argv[])
-{
-	ESP_LOGI(TAG, "Putting ESP32-P4 into power save...");
-	esp_hosted_power_save_start(HOSTED_POWER_SAVE_TYPE_DEEP_SLEEP);
-	return 0;
-}
-#endif
-
-#ifdef CONFIG_ESP_HOSTED_COPROCESSOR
+#if EH_CP_FEAT_HOST_PS_READY
 static int wakeup_cli_handler(int argc, char *argv[])
 {
-	ESP_LOGI(TAG, "wake-up host... (ignored if host is NOT sleeping)");
-	wakeup_host(portMAX_DELAY);
+	ESP_LOGI(TAG, "Asking P4 to wake-up...");
+	eh_cp_feat_host_ps_wakeup_host(1000);
 	return 0;
 }
 
-static int reset_host_cli_handler(int argc, char *argv[])
+static int register_host_power_save_commands(void)
 {
-	ESP_LOGI(TAG, "Resetting host...");
-	wakeup_host_mandate(portMAX_DELAY);
+	esp_console_cmd_t cmd = {
+		.command = "wake-up",
+		.help = "Wake-up P4 from deep sleep",
+		.func = wakeup_cli_handler,
+	};
+	esp_console_cmd_register(&cmd);
+
 	return 0;
 }
-#endif
 #endif
 
 static esp_console_cmd_t diag_cmds[] = {
@@ -317,191 +342,138 @@ static esp_console_cmd_t diag_cmds[] = {
 		.func = heap_trace_cli_handler,
 	},
 	{
+		.command = "debug-heap",
+		.help = "<on|off|status>",
+		.func = debug_heap_cli_handler,
+	},
+	{
 		.command = "sock-dump",
 		.help = "",
 		.func = sock_dump_cli_handler,
 	},
 
-#if defined(H_HOST_PS_ALLOWED)
-#ifdef H_ESP_HOSTED_HOST
-	{
-		.command = "host-power-save",
-		.help = "Put Host into power save",
-		.func = power_save_cli_handler,
-	},
-#endif
-#ifdef CONFIG_ESP_HOSTED_COPROCESSOR
-	{
-		.command = "wake-up-host",
-		.help = "Wake-up host from power save",
-		.func = wakeup_cli_handler,
-	},
-	{
-		.command = "reset-host",
-		.help = "Reset host",
-		.func = reset_host_cli_handler,
-	},
-#endif
-#endif
+
+//#if EH_CP_HOST_PS_DEEP_SLEEP_ALLOWED
+
+// #ifdef CONFIG_USE_ESP_HOSTED
+// 	{
+// 		.command = "wake-up",
+// 		.help = "Wake-up P4 from deep sleep",
+// 		.func = wakeup_cli_handler,
+// 	},
+// #endif
+//#endif
 };
 
-#ifdef CONFIG_ESP_HOSTED_COPROCESSOR
-#if !defined(H_HOST_PS_ALLOWED)
 
-  #if CONFIG_ESP_WIFI_ENABLE_WIFI_TX_STATS || CONFIG_ESP_WIFI_ENABLE_WIFI_RX_STATS
-    #include "esp_wifi_he.h"
-  #endif
 
-  #if CONFIG_ESP_WIFI_ENABLE_WIFI_TX_STATS
-	extern int wifi_cmd_get_tx_statistics(int argc, char **argv);
-	extern int wifi_cmd_clr_tx_statistics(int argc, char **argv);
-  #endif
-
-  #if CONFIG_ESP_WIFI_ENABLE_WIFI_RX_STATS
-	extern int wifi_cmd_get_rx_statistics(int argc, char **argv);
-	extern int wifi_cmd_clr_rx_statistics(int argc, char **argv);
-  #endif
-
-static void hosted_iperf_hook_show_wifi_stats(iperf_traffic_type_t type, iperf_status_t status)
-{
-	if (status == IPERF_STARTED) {
-  #if CONFIG_ESP_WIFI_ENABLE_WIFI_TX_STATS
-		if (type != IPERF_UDP_SERVER) {
-			wifi_cmd_clr_tx_statistics(0, NULL);
-		}
-  #endif
-  #if CONFIG_ESP_WIFI_ENABLE_WIFI_RX_STATS
-		if (type != IPERF_UDP_CLIENT) {
-			wifi_cmd_clr_rx_statistics(0, NULL);
-		}
-  #endif
-	}
-
-	if (status == IPERF_STOPPED) {
-  #if CONFIG_ESP_WIFI_ENABLE_WIFI_TX_STATS
-		if (type != IPERF_UDP_SERVER) {
-			wifi_cmd_get_tx_statistics(0, NULL);
-		}
-  #endif
-  #if CONFIG_ESP_WIFI_ENABLE_WIFI_RX_STATS
-		if (type != IPERF_UDP_CLIENT) {
-			wifi_cmd_get_rx_statistics(0, NULL);
-		}
-  #endif
-	}
-
-}
-#endif
-#endif
-
-#if 0
-/* auto deregistered as part of esp_console_stop_repl(repl); */
-static esp_err_t esp_hosted_cli_deregister_cmds(void)
-{
-	int ret = 0;
-
-	int cmds_num = sizeof(diag_cmds) / sizeof(esp_console_cmd_t);
-	int i;
-
-	for (i = 0; i < cmds_num; i++) {
-		ESP_LOGI(TAG, "Deregistering command: %s", diag_cmds[i].command);
-		ret = esp_console_cmd_deregister(diag_cmds[i].command);
-		if (ret != ESP_OK && ret != ESP_ERR_INVALID_ARG) {
-			ESP_LOGW(TAG, "Failed to deregister command %s: %s",
-					diag_cmds[i].command, esp_err_to_name(ret));
-		}
-	}
-
-	return ret;
-}
-#endif
-
-static int esp_hosted_cli_register_cmds(void)
+int tanmatsu_cli_register_commands(void)
 {
 	int cmds_num = sizeof(diag_cmds) / sizeof(esp_console_cmd_t);
 	int i;
+	const char* remove_cmd = "deep_sleep";
+
+	ESP_LOGI(TAG, "Remove any existing deep_sleep cmd in cli");
+	esp_console_cmd_deregister(remove_cmd);
+	esp_console_cmd_deregister("help");
+#if EH_CP_FEAT_HOST_PS_READY
+	esp_console_cmd_deregister("wake-up");
+#endif
 
 	for (i = 0; i < cmds_num; i++) {
+		/* Ensure stale instances from earlier cycles are removed first. */
+		esp_console_cmd_deregister(diag_cmds[i].command);
 		ESP_LOGI(TAG, "Registering command: %s", diag_cmds[i].command);
 		esp_console_cmd_register(&diag_cmds[i]);
 	}
-
-#if !defined(H_HOST_PS_ALLOWED)
-
-	/* NOTE: As we do not have corresponding deregister cmds
-	 * we will not register these for host wake ups, as doing so,
-	 * memory leak would happen for these commands
-	 */
-	app_register_all_wifi_commands();
-	app_register_iperf_commands();
-	ping_cmd_register_ping();
-	app_register_iperf_hook_func(hosted_iperf_hook_show_wifi_stats);
+#if EH_CP_FEAT_HOST_PS_READY
+	register_host_power_save_commands();
 #endif
+
 	return 0;
 }
 
 
-#ifdef CONFIG_ESP_HOSTED_CLI_NEW_INSTANCE
-
-static esp_console_repl_t *repl = NULL;
-
-
-int esp_hosted_cli_start(void)
+static esp_err_t cli_start(const char* custom_prompt)
 {
+	esp_err_t ret = 0;
+
+	if (s_cli_started) {
+		ESP_LOGW(TAG, "CLI already started");
+		return ESP_OK;
+	}
+
+	ESP_LOGI(TAG, "Starting CLI console");
 	esp_console_repl_config_t repl_config = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
-  #ifdef CONFIG_ESP_HOSTED_COPROCESSOR
-	repl_config.prompt = "coprocessor> ";
-  #elif defined(H_ESP_HOSTED_HOST)
-	repl_config.prompt = "host> ";
-  #endif
 
-	esp_hosted_cli_register_cmds();
+	/* esp_console_stop_repl() deinits the console and wipes the command
+	 * list, so on every (re)start we must re-register our commands.
+	 * Mirrors upstream esp_hosted_cli_start(). */
+	tanmatsu_cli_register_commands();
 
-	if (!repl) {
+	/* Use custom prompt if provided, otherwise use default */
+	if (custom_prompt) {
+		repl_config.prompt = custom_prompt;
+	} else {
+		repl_config.prompt = "radio> ";
+	}
 
 #if defined(CONFIG_ESP_CONSOLE_UART_DEFAULT) || defined(CONFIG_ESP_CONSOLE_UART_CUSTOM)
-		esp_console_dev_uart_config_t hw_config = ESP_CONSOLE_DEV_UART_CONFIG_DEFAULT();
-		ESP_ERROR_CHECK(esp_console_new_repl_uart(&hw_config, &repl_config, &repl));
+	esp_console_dev_uart_config_t hw_config = ESP_CONSOLE_DEV_UART_CONFIG_DEFAULT();
+	ret = esp_console_new_repl_uart(&hw_config, &repl_config, &s_repl);
+	if (ret != ESP_OK) {
+		ESP_LOGE(TAG, "Failed to create UART REPL: %s", esp_err_to_name(ret));
+		return ret;
+	}
 
 #elif defined(CONFIG_ESP_CONSOLE_USB_CDC)
-		esp_console_dev_usb_cdc_config_t hw_config = ESP_CONSOLE_DEV_CDC_CONFIG_DEFAULT();
-		ESP_ERROR_CHECK(esp_console_new_repl_usb_cdc(&hw_config, &repl_config, &repl));
+	esp_console_dev_usb_cdc_config_t hw_config = ESP_CONSOLE_DEV_CDC_CONFIG_DEFAULT();
+	ret = esp_console_new_repl_usb_cdc(&hw_config, &repl_config, &s_repl);
+	if (ret != ESP_OK) {
+		ESP_LOGE(TAG, "Failed to create USB CDC REPL: %s", esp_err_to_name(ret));
+		return ret;
+	}
 
 #elif defined(CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG)
-		esp_console_dev_usb_serial_jtag_config_t hw_config = ESP_CONSOLE_DEV_USB_SERIAL_JTAG_CONFIG_DEFAULT();
-		ESP_ERROR_CHECK(esp_console_new_repl_usb_serial_jtag(&hw_config, &repl_config, &repl));
-#else
-  #error Unsupported console type
-#endif
+	esp_console_dev_usb_serial_jtag_config_t hw_config = ESP_CONSOLE_DEV_USB_SERIAL_JTAG_CONFIG_DEFAULT();
+	ret = esp_console_new_repl_usb_serial_jtag(&hw_config, &repl_config, &s_repl);
+	if (ret != ESP_OK) {
+		ESP_LOGE(TAG, "Failed to create USB Serial JTAG REPL: %s", esp_err_to_name(ret));
+		return ret;
 	}
 
-	ESP_ERROR_CHECK(esp_console_start_repl(repl));
-	return 0;
-}
-
-void H_IRAM_ATTR esp_hosted_cli_stop(void)
-{
-	if (repl) {
-		/* Stop the REPL first */
-		esp_console_stop_repl(repl);
-
-		/* Clear the handle */
-		repl = NULL;
-
-		print_heap_stats();
-	}
-}
-
 #else
-int esp_hosted_cli_start(void)
-{
-	return esp_hosted_cli_register_cmds();
-}
-
-void esp_hosted_cli_stop(void)
-{
-	/* Old CLI implementation - no stop needed */
-}
+	ESP_LOGE(TAG, "No console type configured");
+	return ESP_ERR_NOT_SUPPORTED;
 #endif
 
-#endif /*ESP_HOSTED_CLI_ENABLED*/
+	ret = esp_console_start_repl(s_repl);
+	if (ret != ESP_OK) {
+		ESP_LOGE(TAG, "Failed to start REPL: %s", esp_err_to_name(ret));
+		return ret;
+	}
+
+	s_cli_started = 1;
+	ESP_LOGI(TAG, "CLI started successfully");
+	return ESP_OK;
+}
+
+esp_err_t tanmatsu_cli_start_now(const char* custom_prompt)
+{
+	cli_lock();
+	esp_err_t ret = cli_start(custom_prompt);
+	cli_unlock();
+	return ret;
+}
+
+void tanmatsu_cli_stop(void)
+{
+	cli_lock();
+	if (s_cli_started && s_repl) {
+		esp_console_stop_repl(s_repl);
+		s_repl = NULL;
+		s_cli_started = 0;
+	}
+	cli_unlock();
+}
+

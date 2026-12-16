@@ -6,7 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "esp_err.h"
-#include "esp_hosted_peer_data.h"
+#include "eh_cp_feat_peer_data.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -36,7 +36,7 @@ static uint8_t get_board_revision(void) {
 }
 
 static void generate_custom_event(uint32_t event_id, uint8_t* event_data, size_t event_data_len) {
-    esp_err_t res = esp_hosted_send_custom_data(event_id, event_data, event_data_len);
+    esp_err_t res = eh_cp_feat_peer_data_send(event_id, event_data, event_data_len);
     if (res != ESP_OK) {
         ESP_LOGE(TAG, "Failed to send event: %s", esp_err_to_name(res));
     }
@@ -226,7 +226,7 @@ static void lora_protocol_set_frequency_offset(uint32_t sequence_number, const u
     }
 }
 
-static void lora_protocol_packet_callback(uint32_t msg_id, const uint8_t* request_buffer, size_t request_length) {
+static void lora_protocol_packet_callback(uint32_t msg_id, const uint8_t* request_buffer, size_t request_length, void* ctx) {
     if (msg_id != TANMATSU_EVENT_LORA) {
         ESP_LOGW(TAG, "Received message with unexpected ID: %d", msg_id);
         return;
@@ -320,7 +320,7 @@ esp_err_t lora_protocol_initialize(void) {
     xTaskCreatePinnedToCore(lora_packet_receive_task, "lora_packet_receive_task", 4096, NULL, 10, NULL,
                             CONFIG_SOC_CPU_CORES_NUM - 1);
 
-    return esp_hosted_register_custom_callback(TANMATSU_EVENT_LORA, lora_protocol_packet_callback);
+    return eh_cp_feat_peer_data_register_callback(TANMATSU_EVENT_LORA, lora_protocol_packet_callback, NULL);
 }
 
 void lora_prepare_for_deep_sleep(void) {

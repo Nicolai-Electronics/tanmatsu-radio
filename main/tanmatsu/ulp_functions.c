@@ -51,14 +51,14 @@ esp_err_t ulp_init(void) {
     rtc_gpio_init(BSP_LORA_DIO1);
     rtc_gpio_init(BSP_LORA_BUSY);*/
 
-    esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
-    if (cause != ESP_SLEEP_WAKEUP_ULP) {
+    bool woken_by_ulp = (esp_sleep_get_wakeup_causes() & BIT(ESP_SLEEP_WAKEUP_ULP)) != 0;
+    if (!woken_by_ulp) {
         ESP_LOGI(TAG, "HP CPU started from wakeup source other than ULP, starting ULP firmware...");
         esp_err_t res = ulp_load_and_run();
         if (res != ESP_OK) {
             return res;
         }
-    } else if (cause == ESP_SLEEP_WAKEUP_ULP) {
+    } else {
         ESP_LOGI(TAG, "HP CPU started from ULP wakeup source, ULP firmware already running");
     }
 
