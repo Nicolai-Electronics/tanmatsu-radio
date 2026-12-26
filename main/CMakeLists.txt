@@ -45,7 +45,7 @@ idf_component_register(
 )
 
 # The P4 launcher links an esp-hosted 2.x host (esp-hosted-tanmatsu 2.12.3~1).
-# These settings keep the radio on the 2.x wire format. See REPORT.md section 4.
+# These settings keep the radio on the 2.x wire format.
 if(NOT CONFIG_EH_TRANSPORT_CP_SDIO_MODE_STREAM OR NOT CONFIG_ESP_HOSTED_CP_RPC_V2 OR NOT CONFIG_ESP_HOSTED_CP_FOR_MCU)
     message(FATAL_ERROR "Radio must stay 2.x-wire compatible: SDIO STREAM + RPC V2 + CP_FOR_MCU (see REPORT.md section 4)")
 endif()
