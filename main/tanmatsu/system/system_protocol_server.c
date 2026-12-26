@@ -126,7 +126,10 @@ static void system_protocol_nvs_list(uint32_t sequence_number, const uint8_t* pa
         system_protocol_send_nack(sequence_number);
         return;
     }
-    system_protocol_nvs_list_request_t* request                     = (system_protocol_nvs_list_request_t*)payload;
+    // Work on a copy: the request buffer is read-only, and the strings are terminated and offset counted down below
+    system_protocol_nvs_list_request_t request_copy;
+    memcpy(&request_copy, payload, sizeof(request_copy));
+    system_protocol_nvs_list_request_t* request                     = &request_copy;
     request->namespace_name[SYSTEM_PROTOCOL_NVS_MAX_KEY_LENGTH - 1] = '\0';
     request->key[SYSTEM_PROTOCOL_NVS_MAX_KEY_LENGTH - 1]            = '\0';
 
@@ -179,7 +182,7 @@ static void system_protocol_nvs_read(uint32_t sequence_number, const uint8_t* pa
         return;
     }
 
-    system_protocol_nvs_location_t* request = (system_protocol_nvs_location_t*)payload;
+    const system_protocol_nvs_location_t* request = (const system_protocol_nvs_location_t*)payload;
 
     if (!system_protocol_nvs_location_is_valid(request)) {
         ESP_LOGW(TAG, "NVS read command received with unterminated namespace or key");
@@ -312,7 +315,7 @@ static void system_protocol_nvs_write(uint32_t sequence_number, const uint8_t* p
         return;
     }
 
-    system_protocol_nvs_value_t* request = (system_protocol_nvs_value_t*)payload;
+    const system_protocol_nvs_value_t* request = (const system_protocol_nvs_value_t*)payload;
 
     if (!system_protocol_nvs_location_is_valid(&request->location)) {
         ESP_LOGW(TAG, "NVS write command received with unterminated namespace or key");
@@ -403,7 +406,7 @@ static void system_protocol_nvs_delete(uint32_t sequence_number, const uint8_t* 
         return;
     }
 
-    system_protocol_nvs_location_t* request = (system_protocol_nvs_location_t*)payload;
+    const system_protocol_nvs_location_t* request = (const system_protocol_nvs_location_t*)payload;
 
     if (!system_protocol_nvs_location_is_valid(request)) {
         ESP_LOGW(TAG, "NVS delete command received with unterminated namespace or key");
@@ -491,7 +494,7 @@ static void system_protocol_set_configuration(uint32_t sequence_number, const ui
         return;
     }
 
-    system_protocol_configuration_t* request = (system_protocol_configuration_t*)request_buffer;
+    const system_protocol_configuration_t* request = (const system_protocol_configuration_t*)request_buffer;
 
     nvs_handle_t nvs_handle;
     esp_err_t    res = nvs_open("system", NVS_READWRITE, &nvs_handle);
@@ -559,7 +562,7 @@ static void system_protocol_packet_callback(uint32_t msg_id, const uint8_t* requ
         return;
     }
 
-    system_protocol_header_t* packet = (system_protocol_header_t*)request_buffer;
+    const system_protocol_header_t* packet = (const system_protocol_header_t*)request_buffer;
 
     const uint8_t* payload        = request_buffer + sizeof(system_protocol_header_t);
     size_t         payload_length = request_length - sizeof(system_protocol_header_t);
