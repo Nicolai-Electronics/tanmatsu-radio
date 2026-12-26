@@ -116,8 +116,9 @@ static void lora_protocol_set_config(uint32_t sequence_number, const uint8_t* co
     size_t copy_length = config_length < sizeof(config_params) ? config_length : sizeof(config_params);
     memcpy(&config_params, config_data, copy_length);
 
-    if (config_length < sizeof(lora_protocol_config_params_t)) {
-        // Configuration command from legacy software (without the use_dcdc flag)
+    if (config_length <= offsetof(lora_protocol_config_params_t, use_dcdc)) {
+        // Configuration command from legacy software (without the use_dcdc flag). Only the presence of
+        // use_dcdc itself matters: a client that sends it but not later fields keeps its own choice.
         config_params.use_dcdc = true;  // Enable DC-DC converter
     }
 
