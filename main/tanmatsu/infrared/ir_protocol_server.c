@@ -54,7 +54,13 @@ static void infrared_protocol_send_ack(uint32_t sequence_number) {
     generate_custom_event(TANMATSU_EVENT_IR, (uint8_t*)&packet, sizeof(infrared_protocol_header_t));
 }
 
+// Builds the channel and encoder in local handles and only publishes them to tx_channel and nec_encoder once
+// everything succeeded. On failure whatever was created is deleted again, so both stay NULL: the transmitter is
+// reported as unavailable and a later infrared_protocol_reconfigure() can retry.
 static esp_err_t initialize_infrared_driver(void) {
+    rmt_channel_handle_t channel = NULL;
+    rmt_encoder_handle_t encoder = NULL;
+
     rmt_tx_channel_config_t tx_channel_cfg = {
         .clk_src           = RMT_CLK_SRC_DEFAULT,
         .resolution_hz     = 1000000,  // 1MHz, 1 tick = 1us
@@ -63,30 +69,46 @@ static esp_err_t initialize_infrared_driver(void) {
         .gpio_num          = BSP_IR_TX,
     };
 
-    esp_err_t res = rmt_new_tx_channel(&tx_channel_cfg, &tx_channel);
+    esp_err_t res = rmt_new_tx_channel(&tx_channel_cfg, &channel);
     if (res != ESP_OK) {
-        return res;
+        goto fail;
     }
 
     rmt_carrier_config_t carrier_cfg = {
         .duty_cycle   = 0.33,
         .frequency_hz = 38000,  // 38KHz
     };
-    res = rmt_apply_carrier(tx_channel, &carrier_cfg);
+    res = rmt_apply_carrier(channel, &carrier_cfg);
     if (res != ESP_OK) {
-        return res;
+        goto fail;
     }
 
     ir_nec_encoder_config_t nec_encoder_cfg = {
         .resolution = 1000000,  // 1MHz, 1 tick = 1us
     };
 
-    res = rmt_new_ir_nec_encoder(&nec_encoder_cfg, &nec_encoder);
+    res = rmt_new_ir_nec_encoder(&nec_encoder_cfg, &encoder);
     if (res != ESP_OK) {
-        return res;
+        goto fail;
     }
 
-    return rmt_enable(tx_channel);
+    res = rmt_enable(channel);
+    if (res != ESP_OK) {
+        goto fail;
+    }
+
+    tx_channel  = channel;
+    nec_encoder = encoder;
+    return ESP_OK;
+
+fail:
+    if (encoder != NULL) {
+        rmt_del_encoder(encoder);
+    }
+    if (channel != NULL) {
+        rmt_del_channel(channel);  // Never enabled on any failure path, so it can be deleted directly
+    }
+    return res;
 }
 
 static void ir_protocol_get_information(uint32_t sequence_number) {
@@ -240,8 +262,7 @@ esp_err_t infrared_protocol_reconfigure(void) {
     if (tx_channel == NULL && nec_encoder == NULL) {
         uint8_t      revision = 0;
         nvs_handle_t nvs_handle;
-        esp_err_t    res = nvs_open("system", NVS_READONLY, &nvs_handle);
-        if (res == ESP_OK) {
+        if (nvs_open("system", NVS_READONLY, &nvs_handle) == ESP_OK) {
             nvs_get_u8(nvs_handle, "board.rev", &revision);
             nvs_close(nvs_handle);
         }
