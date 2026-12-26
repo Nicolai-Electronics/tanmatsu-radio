@@ -463,7 +463,8 @@ static void system_protocol_nvs_delete(uint32_t sequence_number, const uint8_t* 
 
 static void system_protocol_get_information(uint32_t sequence_number) {
     const esp_app_desc_t*     app_description = esp_app_get_description();
-    uint8_t                   buffer[sizeof(system_protocol_header_t) + sizeof(system_protocol_information_t)];
+    // Zeroed so that fields not found in NVS (unconfigured board) are reported as 0, not stack contents
+    uint8_t                   buffer[sizeof(system_protocol_header_t) + sizeof(system_protocol_information_t)] = {0};
     system_protocol_header_t* packet = (system_protocol_header_t*)buffer;
     packet->sequence_number          = sequence_number;
     packet->type                     = SYSTEM_PROTOCOL_TYPE_GET_INFORMATION;
@@ -479,7 +480,16 @@ static void system_protocol_get_information(uint32_t sequence_number) {
     nvs_handle_t nvs_handle;
     esp_err_t    res = nvs_open("system", NVS_READONLY, &nvs_handle);
     if (res == ESP_OK) {
-        nvs_get_u8(nvs_handle, "board.rev", &information->board_revision);
+        uint8_t board_revision = 0;
+        if (nvs_get_u8(nvs_handle, "board.rev", &board_revision) == ESP_OK) {
+            information->board_revision = board_revision;
+        }
+        // Stored by system_protocol_set_configuration() as country_code[0] | (country_code[1] << 8)
+        uint16_t country_code = 0;
+        if (nvs_get_u16(nvs_handle, "board.country", &country_code) == ESP_OK) {
+            information->country_code[0] = (char)(country_code & 0xFF);
+            information->country_code[1] = (char)(country_code >> 8);
+        }
         nvs_close(nvs_handle);
     }
 
