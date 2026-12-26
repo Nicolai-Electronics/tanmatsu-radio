@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "lora_protocol_server.h"
+#include <inttypes.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -22,7 +23,9 @@
 static const char* TAG = "lora";
 
 static lora_handle_t lora_handle = {0};
-static bool          lora_initialized = false;  // lora_handle is usable
+// Set by app_main once the radio is initialized, read by the RPC RX task: until then (or forever, if the SPI bus
+// or radio failed) LoRa commands are NACKed instead of touching lora_handle.
+static volatile bool lora_initialized = false;
 
 extern uint8_t protocol_server_reply_buffer[512];
 
@@ -250,6 +253,12 @@ static void lora_protocol_packet_callback(uint32_t msg_id, const uint8_t* reques
     const uint8_t* payload        = request_buffer + sizeof(lora_protocol_header_t);
     size_t         payload_length = request_length - sizeof(lora_protocol_header_t);
 
+    if (!lora_initialized && packet->type != LORA_PROTOCOL_TYPE_ACK && packet->type != LORA_PROTOCOL_TYPE_NACK) {
+        ESP_LOGW(TAG, "LoRa radio not available, rejecting command %" PRIu32, packet->type);
+        lora_protocol_send_nack(packet->sequence_number);
+        return;
+    }
+
     switch (packet->type) {
         case LORA_PROTOCOL_TYPE_ACK:
             // No-op, return ack
@@ -314,21 +323,32 @@ static void lora_packet_receive_task(void* pvParameters) {
     vTaskDelete(NULL);
 }
 
-esp_err_t lora_protocol_initialize(void) {
-    gpio_hold_dis(BSP_LORA_RESET);  // Give control over the reset GPIO back to the LoRa driver (for now the LoRa radio
-                                    // is reset in the init function so we don't care what happens to the pin here)
-
-    esp_err_t res = lora_init_local(&lora_handle, LORA_PACKET_QUEUE_SIZE, BSP_LORA_BUS, BSP_LORA_CS, BSP_LORA_RESET,
-                                    BSP_LORA_DIO1, BSP_LORA_BUSY);
+// The protocol callback is registered first, before the (slow) radio reset and even if the SPI bus or radio is
+// unavailable, so the host always gets a reply: a NACK while the radio is not usable instead of a timeout.
+esp_err_t lora_protocol_initialize(bool spi_bus_ready) {
+    esp_err_t res = eh_cp_feat_peer_data_register_callback(TANMATSU_EVENT_LORA, lora_protocol_packet_callback, NULL);
     if (res != ESP_OK) {
         return res;
     }
-    lora_initialized = true;
+
+    if (!spi_bus_ready) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    gpio_hold_dis(BSP_LORA_RESET);  // Give control over the reset GPIO back to the LoRa driver (for now the LoRa radio
+                                    // is reset in the init function so we don't care what happens to the pin here)
+
+    res = lora_init_local(&lora_handle, LORA_PACKET_QUEUE_SIZE, BSP_LORA_BUS, BSP_LORA_CS, BSP_LORA_RESET,
+                          BSP_LORA_DIO1, BSP_LORA_BUSY);
+    if (res != ESP_OK) {
+        return res;
+    }
 
     xTaskCreatePinnedToCore(lora_packet_receive_task, "lora_packet_receive_task", 4096, NULL, 10, NULL,
                             CONFIG_SOC_CPU_CORES_NUM - 1);
 
-    return eh_cp_feat_peer_data_register_callback(TANMATSU_EVENT_LORA, lora_protocol_packet_callback, NULL);
+    lora_initialized = true;
+    return ESP_OK;
 }
 
 // Re-applies the board-revision rules to a radio that is already configured, after the board revision changed
