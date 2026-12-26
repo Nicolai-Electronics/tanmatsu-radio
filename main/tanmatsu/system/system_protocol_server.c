@@ -1,6 +1,7 @@
 #include "system_protocol_server.h"
 #include <dirent.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -198,6 +199,11 @@ static void system_protocol_nvs_read(uint32_t sequence_number, const uint8_t* pa
 
     system_protocol_nvs_value_t* response_body =
         (system_protocol_nvs_value_t*)(&protocol_server_reply_buffer[sizeof(system_protocol_header_t)]);
+    // The reply length below is sizeof(system_protocol_nvs_value_t) + value_length, which is longer than the data
+    // (the value starts inside the 8-byte union, not after it). That length is kept for compatibility with existing
+    // host parsers; zeroing the body makes the extra bytes, and any unused union bytes, zero instead of stale data
+    // from earlier replies.
+    memset(response_body, 0, sizeof(protocol_server_reply_buffer) - sizeof(system_protocol_header_t));
     memcpy(&response_body->location, request, sizeof(system_protocol_nvs_location_t));
     response_body->value_length = 0;
 
@@ -310,8 +316,32 @@ static void system_protocol_nvs_read(uint32_t sequence_number, const uint8_t* pa
         sizeof(system_protocol_header_t) + sizeof(system_protocol_nvs_value_t) + response_body->value_length);
 }
 
+// Number of value bytes a scalar NVS type needs, or 0 for strings, blobs and unknown types
+static size_t system_protocol_nvs_scalar_size(system_protocol_nvs_value_type_t type) {
+    switch (type) {
+        case SYSTEM_PROTOCOL_NVS_VALUE_TYPE_UINT8:
+        case SYSTEM_PROTOCOL_NVS_VALUE_TYPE_INT8:
+            return sizeof(uint8_t);
+        case SYSTEM_PROTOCOL_NVS_VALUE_TYPE_UINT16:
+        case SYSTEM_PROTOCOL_NVS_VALUE_TYPE_INT16:
+            return sizeof(uint16_t);
+        case SYSTEM_PROTOCOL_NVS_VALUE_TYPE_UINT32:
+        case SYSTEM_PROTOCOL_NVS_VALUE_TYPE_INT32:
+            return sizeof(uint32_t);
+        case SYSTEM_PROTOCOL_NVS_VALUE_TYPE_UINT64:
+        case SYSTEM_PROTOCOL_NVS_VALUE_TYPE_INT64:
+            return sizeof(uint64_t);
+        default:
+            return 0;
+    }
+}
+
 static void system_protocol_nvs_write(uint32_t sequence_number, const uint8_t* payload, size_t payload_length) {
-    if (payload_length < sizeof(system_protocol_nvs_value_t)) {
+    // The value starts at the union, so it is measured from there. Requests padded to the full struct size
+    // (as older hosts send them) are still accepted; tightly packed requests are accepted as well.
+    const size_t value_offset = offsetof(system_protocol_nvs_value_t, value_blob);
+
+    if (payload_length < value_offset) {
         ESP_LOGW(TAG, "NVS write command received with insufficient data length: %zu bytes", payload_length);
         system_protocol_send_nack(sequence_number);
         return;
@@ -325,9 +355,15 @@ static void system_protocol_nvs_write(uint32_t sequence_number, const uint8_t* p
         return;
     }
 
-    // Largest value_length the payload can hold. Computed by subtraction (cannot underflow, see the
-    // minimum-length check at the top) so that a huge host-supplied value_length cannot wrap the comparison.
-    const size_t max_value_length = payload_length - sizeof(system_protocol_nvs_value_t);
+    // Number of value bytes in the payload. Computed by subtraction (cannot underflow, see the minimum-length
+    // check at the top) so that a huge host-supplied value_length cannot wrap the comparisons below.
+    const size_t max_value_length = payload_length - value_offset;
+
+    if (max_value_length < system_protocol_nvs_scalar_size(request->location.entry.type)) {
+        ESP_LOGW(TAG, "NVS write command received with insufficient data length: %zu bytes", payload_length);
+        system_protocol_send_nack(sequence_number);
+        return;
+    }
 
     nvs_handle_t nvs_handle;
     esp_err_t    res = nvs_open(request->location.namespace_name, NVS_READWRITE, &nvs_handle);
