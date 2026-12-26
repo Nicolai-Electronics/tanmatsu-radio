@@ -14,9 +14,20 @@
 #include "priv_events.h"
 #include "hardware.h"
 
+// Maximum number of RMT transactions in flight (queued or transmitting)
+#define IR_TX_QUEUE_DEPTH 4
+
 static const char*          TAG         = "ir";
 static rmt_channel_handle_t tx_channel  = NULL;
 static rmt_encoder_handle_t nec_encoder = NULL;
+
+// rmt_transmit() does not copy its payload: the encoder reads it until the
+// transaction finishes, long after the RPC request buffer has been freed. At
+// most IR_TX_QUEUE_DEPTH transactions are in flight, so with one extra slot
+// the slot being written is never one the driver is still reading.
+// Only written from the peer-data dispatch (RPC RX) context.
+static ir_nec_scan_code_t tx_payloads[IR_TX_QUEUE_DEPTH + 1];
+static size_t             tx_payload_index = 0;
 
 extern uint8_t protocol_server_reply_buffer[512];
 
@@ -48,8 +59,7 @@ static esp_err_t initialize_infrared_driver(void) {
         .clk_src           = RMT_CLK_SRC_DEFAULT,
         .resolution_hz     = 1000000,  // 1MHz, 1 tick = 1us
         .mem_block_symbols = 64,       // amount of RMT symbols that the channel can store at a time
-        .trans_queue_depth = 4,  // number of transactions that allowed to pending in the background, this example won't
-                                 // queue multiple transactions, so queue depth > 1 is sufficient
+        .trans_queue_depth = IR_TX_QUEUE_DEPTH,  // must match the size of tx_payloads
         .gpio_num          = BSP_IR_TX,
     };
 
@@ -149,7 +159,8 @@ static void ir_protocol_send_nec(uint32_t sequence_number, const uint8_t* data, 
         .loop_count = 0,  // no loop
     };
 
-    const ir_nec_scan_code_t* scan_code = (const ir_nec_scan_code_t*)data;
+    ir_nec_scan_code_t* scan_code = &tx_payloads[tx_payload_index];
+    memcpy(scan_code, data, sizeof(ir_nec_scan_code_t));
     esp_err_t res = rmt_transmit(tx_channel, nec_encoder, scan_code, sizeof(ir_nec_scan_code_t), &transmit_config);
 
     if (res != ESP_OK) {
@@ -157,6 +168,9 @@ static void ir_protocol_send_nec(uint32_t sequence_number, const uint8_t* data, 
         infrared_protocol_send_nack(sequence_number);
         return;
     }
+
+    // Advance only on success: a failed transmit left no transaction using this slot
+    tx_payload_index = (tx_payload_index + 1) % (IR_TX_QUEUE_DEPTH + 1);
 
     infrared_protocol_send_ack(sequence_number);
 }
