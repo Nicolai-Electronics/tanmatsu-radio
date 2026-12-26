@@ -34,5 +34,3 @@
 #define BSP_SDIO_D1  21
 #define BSP_SDIO_D2  22
 #define BSP_SDIO_D3  23
-
-// WHY Specific things for backlight

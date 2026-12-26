@@ -9,5 +9,4 @@ int main(void) {
     while (1) {
         ulp_lp_core_wait_for_intr();
     }
-    return 0;
 }

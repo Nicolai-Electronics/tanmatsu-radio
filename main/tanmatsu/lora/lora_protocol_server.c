@@ -238,7 +238,7 @@ static void lora_protocol_set_frequency_offset(uint32_t sequence_number, const u
 
 static void lora_protocol_packet_callback(uint32_t msg_id, const uint8_t* request_buffer, size_t request_length, void* ctx) {
     if (msg_id != TANMATSU_EVENT_LORA) {
-        ESP_LOGW(TAG, "Received message with unexpected ID: %d", msg_id);
+        ESP_LOGW(TAG, "Received message with unexpected ID: %" PRIu32, msg_id);
         return;
     }
 
@@ -308,7 +308,7 @@ static void lora_protocol_packet_callback(uint32_t msg_id, const uint8_t* reques
 
 static void lora_packet_receive_task(void* pvParameters) {
     while (1) {
-        uint8_t                 data[sizeof(lora_protocol_header_t) + sizeof(lora_protocol_lora_packet_t) + 255] = {0};
+        uint8_t                 data[sizeof(lora_protocol_header_t) + sizeof(lora_protocol_lora_packet_t)] = {0};
         lora_protocol_header_t* header = (lora_protocol_header_t*)data;
         header->sequence_number        = 0;  // Sequence number is not used
         header->type                   = LORA_PROTOCOL_TYPE_PACKET_RX;
@@ -320,7 +320,6 @@ static void lora_packet_receive_task(void* pvParameters) {
             generate_custom_event(TANMATSU_EVENT_LORA, data, total_length);
         }
     }
-    vTaskDelete(NULL);
 }
 
 // The protocol callback is registered first, before the (slow) radio reset and even if the SPI bus or radio is

@@ -101,7 +101,7 @@ void app_main(void) {
     }
     ESP_ERROR_CHECK(res);
 
-#if DEVICE_IS_WHY2025
+#ifdef DEVICE_IS_WHY2025
     configure_pwm_timer(LEDC_TIMER_0);
     // Configure PWM on GPIO 15, using timer 0, channel 0
     configure_pwm(BSP_DISPLAY_BL, LEDC_CHANNEL_0, LEDC_TIMER_0);
@@ -164,7 +164,10 @@ void app_main(void) {
         ESP_LOGE(TAG, "Failed to initialize LoRa protocol: %s", esp_err_to_name(res));
     }
 
-    ulp_init();
+    res = ulp_init();
+    if (res != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to initialize ULP: %s", esp_err_to_name(res));
+    }
 
     res = tanmatsu_cli_start();
     if (res != ESP_OK) {
