@@ -151,7 +151,11 @@ static void lora_protocol_get_status(uint32_t sequence_number) {
 
 static void lora_protocol_packet_tx(uint32_t sequence_number, const uint8_t* packet_data, size_t packet_length) {
     lora_protocol_lora_packet_t packet = {0};
-    if (packet_length > 256) {
+    // The length field is a uint8_t (and the SX126x payload limit is 255 bytes): a longer packet would wrap
+    const size_t max_packet_length = (1U << (8 * sizeof(packet.length))) - 1;
+    if (packet_length > max_packet_length) {
+        ESP_LOGW(TAG, "Packet TX command received with too much data: %zu bytes (max %zu)", packet_length,
+                 max_packet_length);
         lora_protocol_send_nack(sequence_number);
         return;
     }
