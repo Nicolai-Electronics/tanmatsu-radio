@@ -257,26 +257,42 @@ esp_err_t infrared_protocol_initialize(void) {
     return ESP_OK;
 }
 
-esp_err_t infrared_protocol_reconfigure(void) {
-    esp_err_t res = ESP_OK;
-    if (tx_channel == NULL && nec_encoder == NULL) {
-        uint8_t      revision = 0;
-        nvs_handle_t nvs_handle;
-        if (nvs_open("system", NVS_READONLY, &nvs_handle) == ESP_OK) {
-            nvs_get_u8(nvs_handle, "board.rev", &revision);
-            nvs_close(nvs_handle);
-        }
+static void deinitialize_infrared_driver(void) {
+    rmt_tx_wait_all_done(tx_channel, 500);  // Let queued frames finish; a timeout just aborts them below
+    rmt_disable(tx_channel);
+    rmt_del_encoder(nec_encoder);
+    rmt_del_channel(tx_channel);
+    nec_encoder = NULL;
+    tx_channel  = NULL;
+}
 
-        if (revision >= 2) {
-            res = initialize_infrared_driver();
+// Brings the IR transmitter in line with the board revision stored in NVS: started on revision 2 and later,
+// stopped on earlier revisions (so a revision change through the system protocol works in both directions).
+esp_err_t infrared_protocol_reconfigure(void) {
+    uint8_t      revision = 0;
+    nvs_handle_t nvs_handle;
+    if (nvs_open("system", NVS_READONLY, &nvs_handle) == ESP_OK) {
+        nvs_get_u8(nvs_handle, "board.rev", &revision);
+        nvs_close(nvs_handle);
+    }
+
+    bool running = (tx_channel != NULL && nec_encoder != NULL);
+
+    if (revision >= 2) {
+        if (!running) {
+            esp_err_t res = initialize_infrared_driver();
             if (res != ESP_OK) {
                 ESP_LOGE(TAG, "Failed to initialize IR transmitter: %s", esp_err_to_name(res));
                 return res;
             }
             ESP_LOGI(TAG, "Initialized the IR transmitter");
-        } else {
-            ESP_LOGI(TAG, "IR transmitter not available on this board revision (rev. %u)", revision);
         }
+    } else {
+        if (running) {
+            deinitialize_infrared_driver();
+            ESP_LOGI(TAG, "Stopped the IR transmitter");
+        }
+        ESP_LOGI(TAG, "IR transmitter not available on this board revision (rev. %u)", revision);
     }
-    return res;
+    return ESP_OK;
 }

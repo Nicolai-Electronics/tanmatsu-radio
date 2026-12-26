@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "lora_protocol_server.h"
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -21,6 +22,7 @@
 static const char* TAG = "lora";
 
 static lora_handle_t lora_handle = {0};
+static bool          lora_initialized = false;  // lora_handle is usable
 
 extern uint8_t protocol_server_reply_buffer[512];
 
@@ -321,11 +323,30 @@ esp_err_t lora_protocol_initialize(void) {
     if (res != ESP_OK) {
         return res;
     }
+    lora_initialized = true;
 
     xTaskCreatePinnedToCore(lora_packet_receive_task, "lora_packet_receive_task", 4096, NULL, 10, NULL,
                             CONFIG_SOC_CPU_CORES_NUM - 1);
 
     return eh_cp_feat_peer_data_register_callback(TANMATSU_EVENT_LORA, lora_protocol_packet_callback, NULL);
+}
+
+// Re-applies the board-revision rules to a radio that is already configured, after the board revision changed
+// through the system protocol: revision 1 boards do not support the DC-DC converter.
+esp_err_t lora_protocol_reconfigure(void) {
+    if (!lora_initialized || get_board_revision() != 1) {
+        return ESP_OK;
+    }
+
+    lora_protocol_config_params_t config_params;
+    esp_err_t                     res = lora_get_config(&lora_handle, &config_params);
+    if (res != ESP_OK || !config_params.use_dcdc) {
+        return res;
+    }
+
+    ESP_LOGW(TAG, "Disabled DC-DC converter, not supported on revision 1 board");
+    config_params.use_dcdc = false;
+    return lora_set_config(&lora_handle, &config_params);
 }
 
 void lora_prepare_for_deep_sleep(void) {

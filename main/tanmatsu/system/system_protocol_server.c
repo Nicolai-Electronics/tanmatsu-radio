@@ -13,6 +13,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "ir_protocol_server.h"
+#include "lora_protocol_server.h"
 #include "nvs.h"
 #include "priv_events.h"
 
@@ -593,7 +594,9 @@ static void system_protocol_set_configuration(uint32_t sequence_number, const ui
     nvs_close(nvs_handle);
     system_protocol_send_ack(sequence_number);
 
-    infrared_protocol_reconfigure();  // Reinitialize IR transmitter after board revision change
+    // Apply the board revision to peripherals that are already running
+    infrared_protocol_reconfigure();
+    lora_protocol_reconfigure();
 
     ESP_LOGI(TAG, "New configuration applied: board revision '%u', country code: '%c%c'", request->board_revision,
              request->country_code[0], request->country_code[1]);
