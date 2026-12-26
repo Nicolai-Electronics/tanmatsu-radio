@@ -152,21 +152,23 @@ static void system_protocol_nvs_list(uint32_t sequence_number, const uint8_t* pa
     nvs_iterator_t iterator;
     esp_err_t res = nvs_entry_find(NVS_DEFAULT_PART_NAME, request->namespace_name[0] ? request->namespace_name : NULL,
                                    system_protocol_nvs_value_type_to_idf(request->type), &iterator);
-    while (res == ESP_OK && request->offset > 0) {
-        res = nvs_entry_next(&iterator);
-        request->offset--;
-    }
+    // The offset counts entries that match the key filter, the same entries that are counted in the response,
+    // so a client can page with next_offset = offset + count whether or not it uses a filter.
+    const size_t key_filter_length = strlen(request->key);
     while (res == ESP_OK && response_body->count < max_count) {
         nvs_entry_info_t info;
         nvs_entry_info(iterator, &info);
-        if (strncmp(request->key, info.key, strlen(request->key)) != 0) {
-            res = nvs_entry_next(&iterator);
-            continue;  // Skip entry if key doesn't start with value provided as filter
+        if (strncmp(request->key, info.key, key_filter_length) == 0) {  // Key starts with the filter
+            if (request->offset > 0) {
+                request->offset--;  // Matching entry before the requested page
+            } else {
+                snprintf(response_entries[response_body->count].key, SYSTEM_PROTOCOL_NVS_MAX_KEY_LENGTH, "%s",
+                         info.key);
+                response_entries[response_body->count].type = system_protocol_nvs_value_type_from_idf(info.type);
+                response_body->count++;
+            }
         }
-        snprintf(response_entries[response_body->count].key, SYSTEM_PROTOCOL_NVS_MAX_KEY_LENGTH, "%s", info.key);
-        response_entries[response_body->count].type = system_protocol_nvs_value_type_from_idf(info.type);
-        res                                         = nvs_entry_next(&iterator);
-        response_body->count++;
+        res = nvs_entry_next(&iterator);
     }
     nvs_release_iterator(iterator);
 
