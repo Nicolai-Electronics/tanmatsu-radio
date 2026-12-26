@@ -1,4 +1,5 @@
 #include "badgelink_protocol_server.h"
+#include <inttypes.h>
 #include <stdio.h>
 #include "esp_err.h"
 #include "eh_cp_feat_peer_data.h"
@@ -20,7 +21,7 @@ static void badgelink_tx_callback(uint8_t const* data, size_t len) {
 
 static void badgelink_protocol_packet_callback(uint32_t msg_id, const uint8_t* data, size_t data_len, void* ctx) {
     if (msg_id != TANMATSU_EVENT_BADGELINK) {
-        ESP_LOGW(TAG, "Received Badgelink message with unexpected ID: %d", msg_id);
+        ESP_LOGW(TAG, "Received Badgelink message with unexpected ID: %" PRIu32, msg_id);
         return;
     }
     badgelink_rxdata_cb(data, data_len);

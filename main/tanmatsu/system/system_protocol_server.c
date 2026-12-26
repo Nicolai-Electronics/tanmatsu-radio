@@ -1,5 +1,6 @@
 #include "system_protocol_server.h"
 #include <dirent.h>
+#include <inttypes.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -181,7 +182,7 @@ static void system_protocol_nvs_list(uint32_t sequence_number, const uint8_t* pa
 
 static void system_protocol_nvs_read(uint32_t sequence_number, const uint8_t* payload, size_t payload_length) {
     if (payload_length < sizeof(system_protocol_nvs_location_t)) {
-        ESP_LOGW(TAG, "NVS list command received with insufficient data length: %zu bytes", payload_length);
+        ESP_LOGW(TAG, "NVS read command received with insufficient data length: %zu bytes", payload_length);
         system_protocol_send_nack(sequence_number);
         return;
     }
@@ -471,7 +472,8 @@ static void system_protocol_nvs_delete(uint32_t sequence_number, const uint8_t* 
         return;
     }
 
-    if (actual_type != system_protocol_nvs_value_type_to_idf(request->entry.type)) {
+    if (request->entry.type != SYSTEM_PROTOCOL_NVS_VALUE_TYPE_ANY &&
+        actual_type != system_protocol_nvs_value_type_to_idf(request->entry.type)) {
         ESP_LOGW(TAG, "NVS delete command type mismatch for key '%s' in NVS namespace '%s'", request->entry.key,
                  request->namespace_name);
         nvs_close(nvs_handle);
@@ -604,7 +606,7 @@ static void system_protocol_set_configuration(uint32_t sequence_number, const ui
 
 static void system_protocol_packet_callback(uint32_t msg_id, const uint8_t* request_buffer, size_t request_length, void* ctx) {
     if (msg_id != TANMATSU_EVENT_SYSTEM) {
-        ESP_LOGW(TAG, "Received message with unexpected ID: %d", msg_id);
+        ESP_LOGW(TAG, "Received message with unexpected ID: %" PRIu32, msg_id);
         return;
     }
     if (request_length < sizeof(system_protocol_header_t)) {

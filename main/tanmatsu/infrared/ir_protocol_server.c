@@ -1,4 +1,5 @@
 #include "ir_protocol_server.h"
+#include <inttypes.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -124,7 +125,7 @@ static void ir_protocol_get_information(uint32_t sequence_number) {
 
 static void ir_protocol_set_configuration(uint32_t sequence_number, const uint8_t* payload, size_t payload_length) {
     if (payload_length != sizeof(infrared_protocol_configuration_t)) {
-        ESP_LOGW(TAG, "Failed to apply infrared configuration: unexpected length (%u)", payload_length);
+        ESP_LOGW(TAG, "Failed to apply infrared configuration: unexpected length (%zu)", payload_length);
         infrared_protocol_send_nack(sequence_number);
         return;
     }
@@ -199,7 +200,7 @@ static void ir_protocol_send_nec(uint32_t sequence_number, const uint8_t* data, 
 
 static void ir_protocol_packet_callback(uint32_t msg_id, const uint8_t* request_buffer, size_t request_length, void* ctx) {
     if (msg_id != TANMATSU_EVENT_IR) {
-        ESP_LOGW(TAG, "Received message with unexpected ID: %d", msg_id);
+        ESP_LOGW(TAG, "Received message with unexpected ID: %" PRIu32, msg_id);
         return;
     }
     if (request_length < sizeof(infrared_protocol_header_t)) {

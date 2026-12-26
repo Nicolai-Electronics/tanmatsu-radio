@@ -15,13 +15,6 @@ extern const uint8_t tanmatsu_ulp_bin_end[] asm("_binary_tanmatsu_ulp_bin_end");
 
 static const char TAG[] = "ULP";
 
-static void monitor_task(void* arg) {
-    ESP_LOGI(TAG, "ULP monitor task started");
-    while (1) {
-        vTaskDelay(pdMS_TO_TICKS(1000));
-    }
-}
-
 static esp_err_t ulp_load_and_run(void) {
     ulp_lp_core_cfg_t cfg = {
         .wakeup_source = ULP_LP_CORE_WAKEUP_SOURCE_HP_CPU,
@@ -61,8 +54,6 @@ esp_err_t ulp_init(void) {
     } else {
         ESP_LOGI(TAG, "HP CPU started from ULP wakeup source, ULP firmware already running");
     }
-
-    xTaskCreate(monitor_task, "ulp_monitor", 4096, NULL, 5, NULL);
 
     return esp_sleep_enable_ulp_wakeup();
 }
