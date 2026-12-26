@@ -299,6 +299,10 @@ static void system_protocol_nvs_write(uint32_t sequence_number, const uint8_t* p
 
     system_protocol_nvs_value_t* request = (system_protocol_nvs_value_t*)payload;
 
+    // Largest value_length the payload can hold. Computed by subtraction (cannot underflow, see the check
+    // above) so that a huge host-supplied value_length cannot wrap the comparison around.
+    const size_t max_value_length = payload_length - sizeof(system_protocol_nvs_value_t);
+
     nvs_handle_t nvs_handle;
     esp_err_t    res = nvs_open(request->location.namespace_name, NVS_READWRITE, &nvs_handle);
     if (res != ESP_OK) {
@@ -333,15 +337,15 @@ static void system_protocol_nvs_write(uint32_t sequence_number, const uint8_t* p
             res = nvs_set_i64(nvs_handle, request->location.entry.key, request->value_i64);
             break;
         case SYSTEM_PROTOCOL_NVS_VALUE_TYPE_STRING:
-            if (payload_length < sizeof(system_protocol_nvs_value_t) + request->value_length ||
-                request->value_length == 0 || request->value_string[request->value_length - 1] != '\0') {
+            if (request->value_length > max_value_length || request->value_length == 0 ||
+                request->value_string[request->value_length - 1] != '\0') {
                 res = ESP_ERR_INVALID_SIZE;
                 break;
             }
             res = nvs_set_str(nvs_handle, request->location.entry.key, request->value_string);
             break;
         case SYSTEM_PROTOCOL_NVS_VALUE_TYPE_BLOB:
-            if (payload_length < sizeof(system_protocol_nvs_value_t) + request->value_length) {
+            if (request->value_length > max_value_length) {
                 res = ESP_ERR_INVALID_SIZE;
                 break;
             }
