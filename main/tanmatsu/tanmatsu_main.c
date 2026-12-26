@@ -156,11 +156,12 @@ void app_main(void) {
     res = spi_initialize();
     if (res != ESP_OK) {
         ESP_LOGE(TAG, "Failed to initialize SPI bus: %s", esp_err_to_name(res));
-    } else {
-        res = lora_protocol_initialize();
-        if (res != ESP_OK) {
-            ESP_LOGE(TAG, "Failed to initialize LoRa protocol: %s", esp_err_to_name(res));
-        }
+    }
+
+    // Called even without an SPI bus, so the LoRa protocol still answers the host (with NACKs)
+    res = lora_protocol_initialize(res == ESP_OK);
+    if (res != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to initialize LoRa protocol: %s", esp_err_to_name(res));
     }
 
     ulp_init();
